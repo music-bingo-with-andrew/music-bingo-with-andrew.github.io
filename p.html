@@ -145,7 +145,7 @@ details.howbox .tap{text-transform:none;letter-spacing:0;color:var(--accent);fon
       <div id="prize" class="prize" hidden></div>
     </div>
     <div id="voteBox" class="box vote" hidden>
-      <div class="big">🗳 Pick next theme!</div>
+      <div class="big">🗳 Pick next week's theme!</div>
       <div id="voteMsg" class="msg" style="margin-top:2px"></div>
       <div id="voteOpts"></div>
     </div>
@@ -176,7 +176,7 @@ details.howbox .tap{text-transform:none;letter-spacing:0;color:var(--accent);fon
     <div class="bvIn" id="bvIn">✓ You're checked in!</div>
     <div class="bvIcon">🗳️</div>
     <div class="bvT">YOU DECIDE!</div>
-    <div class="bvS">Pick the theme for a future Music Bingo night</div>
+    <div class="bvS">Pick the theme for NEXT WEEK's Music Bingo!</div>
     <div class="bvOpts" id="bvOpts"></div>
     <div class="bvDone" id="bvDone"></div>
     <button class="bvLater" id="bvLater">Maybe later</button>
@@ -439,7 +439,7 @@ function renderVote(m){
   const box = $('#voteBox'), v = m.vote;
   if(!v || !v.opts || !v.opts.length){ box.hidden = true; return; }
   box.hidden = false;
-  $('#voteMsg').textContent = m.voted ? 'Thanks for voting! You can change your pick until Andrew closes the vote.' : 'Tap the theme you want for a future show.';
+  $('#voteMsg').textContent = m.voted ? 'Thanks for voting! You can change your pick until Andrew closes the vote.' : 'Tap the theme you want for next week.';
   const o = $('#voteOpts'); o.innerHTML = '';
   for(const x of v.opts){
     const b = document.createElement('button'); b.textContent = (m.voted === x.id ? '✓ ' : '') + x.name; if(m.voted === x.id) b.className = 'mine';

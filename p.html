@@ -56,6 +56,24 @@ details.howbox .tap{text-transform:none;letter-spacing:0;color:var(--accent);fon
 .lbl{list-style:none;margin:6px 0 0;padding:0;text-align:left}.lbl li{display:flex;gap:10px;align-items:center;padding:8px 4px;border-top:1px solid var(--line);font-size:18px;font-weight:700}.lbl li:first-child{border-top:0}
 .lbl .rk{width:28px;color:var(--accent)}.lbl .nm{flex:1;letter-spacing:1px}.lbl .pt{color:var(--accent)}.lbl li.me{background:#2a2410;border-radius:8px}.lbl li.flash{animation:fl 1.6s ease-out 2}
 @keyframes fl{0%{background:#1d5a3e}100%{background:transparent}}
+/* 🗳 Big vote screen: right after a check-in, while a theme vote is open (12-8-26) */
+#bigVote{position:fixed;inset:0;z-index:40;background:radial-gradient(circle at 50% 30%,#4b2a9a,#1a1030 60%,#0d0a18);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:18px 18px 24px;overflow:hidden}
+#bigVote[hidden]{display:none}
+#bigVote .bvIn{font-size:17px;font-weight:800;color:#c9f5df;background:rgba(30,80,55,.7);border:1px solid #3ecf8e;border-radius:999px;padding:6px 14px;margin-bottom:14px}
+#bigVote .bvIcon{font-size:64px;line-height:1;animation:bvBob 1.6s ease-in-out infinite}
+#bigVote .bvT{font:900 min(40px,10vw) "Arial Black",Arial,sans-serif;color:#fff;margin:10px 0 0;text-shadow:0 0 18px #b48cff,0 0 40px #7c4dea;letter-spacing:1px}
+#bigVote .bvS{font-size:18px;font-weight:700;color:#e0d4ff;margin:6px 0 16px}
+#bigVote .bvOpts{width:100%;max-width:420px;display:flex;flex-direction:column;gap:12px}
+#bigVote .bvOpts button{margin:0;padding:18px 14px;font:900 min(22px,6vw) system-ui,sans-serif;color:#fff;border:2px solid #b48cff;border-radius:16px;background:linear-gradient(135deg,#7c4dea,#c2408c);box-shadow:0 0 18px rgba(180,140,255,.55);animation:bvPop .5s ease-out both,bvGlow 2.2s ease-in-out infinite}
+#bigVote .bvOpts button:nth-child(2){animation-delay:.12s,.4s}#bigVote .bvOpts button:nth-child(3){animation-delay:.24s,.8s}#bigVote .bvOpts button:nth-child(4){animation-delay:.36s,1.2s}
+#bigVote .bvOpts button.mine{background:linear-gradient(135deg,#2e9e6a,#3ecf8e);border-color:#c9f5df}
+#bigVote .bvDone{font:900 26px "Arial Black",Arial,sans-serif;color:#ffe08a;margin-top:16px;min-height:1.3em}
+#bigVote .bvLater{background:none;color:#b8acd8;text-decoration:underline;font-weight:600;font-size:15px;width:auto;margin-top:14px;padding:6px}
+#bigVote i.bvStar{position:absolute;top:-20px;font-style:normal;font-size:22px;animation:bvFall linear forwards;pointer-events:none}
+@keyframes bvBob{50%{transform:translateY(-8px) rotate(-6deg)}}
+@keyframes bvPop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+@keyframes bvGlow{50%{box-shadow:0 0 30px rgba(255,140,220,.85)}}
+@keyframes bvFall{to{transform:translateY(110vh) rotate(360deg);opacity:.2}}
 </style>
 </head>
 <body>
@@ -153,6 +171,15 @@ details.howbox .tap{text-transform:none;letter-spacing:0;color:var(--accent);fon
       <button class="link" id="notMe">Not you? Switch player</button>
     </div>
     <div id="footMsg" class="msg" style="text-align:center">Keep playing on your paper card. Got bingo? Shout it out!</div>
+  </div>
+  <div id="bigVote" hidden>
+    <div class="bvIn" id="bvIn">✓ You're checked in!</div>
+    <div class="bvIcon">🗳️</div>
+    <div class="bvT">YOU DECIDE!</div>
+    <div class="bvS">Pick the theme for a future Music Bingo night</div>
+    <div class="bvOpts" id="bvOpts"></div>
+    <div class="bvDone" id="bvDone"></div>
+    <button class="bvLater" id="bvLater">Maybe later</button>
   </div>
   <div id="congrats" hidden>
     <div class="c1">🎉</div>
@@ -306,6 +333,7 @@ function onLaptop(m, time){
     if(m.name && me){ me.name = m.name; delete me.restore; delete me.pinh; if(m.pid && /^[A-Z0-9]{6}$/.test(m.pid) && m.pid !== me.pid){ me.pid = m.pid; listen(); }   // signed in on a new phone: this phone is that player now
       ls.set('mbPlayer', me); }
     render(m);
+    if(!m.look && m.sheet) bigVote(m);   // a fresh check-in while a vote is open: the big vote screen
   } else if(m.mb === 'won'){
     const key = String(time) + '|' + m.round;
     const shown = ls.get('mbWinsShown') || []; if(shown.includes(key)) return;   // already congratulated (page reopened)
@@ -417,6 +445,35 @@ function renderVote(m){
     const b = document.createElement('button'); b.textContent = (m.voted === x.id ? '✓ ' : '') + x.name; if(m.voted === x.id) b.className = 'mine';
     b.onclick = async () => { b.disabled = true; await send({mb: 'vote', pid: me.pid, v: v.id, choice: x.id, t: Date.now()}); m.voted = x.id; renderVote(m); };
     o.append(b);
+  }
+}
+// 🗳 The big vote screen. Shows once per vote on this phone (until they vote or tap Maybe later); the small vote box stays below.
+function bigVote(m){
+  const v = m.vote; if(!v || !v.opts || !v.opts.length || m.voted) return;
+  const seen = ls.get('mbBigVote') || []; if(seen.includes(v.id)) return;
+  if(!$('#congrats').hidden) return;   // a win screen is up: don't cover it
+  const box = $('#bigVote'), o = $('#bvOpts'); o.innerHTML = ''; $('#bvDone').textContent = '';
+  $('#bvIn').textContent = `✓ You're checked in, ${m.name}!`;
+  const close = () => { box.hidden = true; ls.set('mbBigVote', [...seen, v.id].slice(-20)); };
+  for(const x of v.opts){
+    const b = document.createElement('button'); b.textContent = x.name;
+    b.onclick = async () => {
+      o.querySelectorAll('button').forEach(y => y.disabled = true); b.className = 'mine'; b.textContent = '✓ ' + x.name;
+      await send({mb: 'vote', pid: me.pid, v: v.id, choice: x.id, t: Date.now()});
+      m.voted = x.id; renderVote(m); $('#bvDone').textContent = '🎉 Vote counted!'; stars(box, 30);
+      setTimeout(close, 1800);
+    };
+    o.append(b);
+  }
+  $('#bvLater').onclick = close;
+  box.hidden = false; stars(box, 18);
+}
+function stars(box, n){
+  const icons = ['⭐', '🎵', '✨', '🎶', '💜'];
+  for(let i = 0; i < n; i++){
+    const e = document.createElement('i'); e.className = 'bvStar'; e.textContent = icons[i % icons.length];
+    e.style.left = Math.random() * 100 + '%'; e.style.animationDuration = (2.2 + Math.random() * 2.2) + 's'; e.style.animationDelay = (Math.random() * 1.2) + 's';
+    box.append(e); setTimeout(() => e.remove(), 6000);
   }
 }
 document.addEventListener('visibilitychange', () => { if(!document.hidden && me && me.pid && (!es || es.readyState === 2)) listen(); });

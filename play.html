@@ -75,7 +75,98 @@ button.plain{background:#2a2f3d;color:var(--text);font-weight:600;font-size:15px
 const $ = s => document.querySelector(s);
 const PREFIX = 'mbdc7q-', CELLS = 24;
 const hp = new URLSearchParams(location.hash.slice(1));
-const RELAY = (hp.get('r') || 'https://ntfy.sh').replace(/\/+$/, '');
+/* ---------- MBNet: messages between the phones and the laptop (12-21-26, replaces ntfy) ----------
+   Each side leaves small messages in a message box on Andrew's own Supabase account and picks up the other side's.
+   Plain requests every second or so: nothing to stay "connected", so a Wi-Fi blink only delays a message.
+   BACKENDS is a list on purpose: a second service (Cloudflare) goes in as a second line. Phones then use whichever
+   one answers, and the laptop writes to and reads from both. Every message has its own id, so doubles are dropped.
+   The same block is in MusicBingo.html, p.html, remote.html, board.html and play.html: change them all together. */
+const MBNet = (() => {
+  const BACKENDS = [
+    {name: 'Main', url: 'https://ojcttimxwjngbcbvqbfb.supabase.co/rest/v1/rpc/', key: 'sb_publishable_T1_kT6jkC79dnRKnvKdzyg_GBHVvO-w'},
+  ];
+  const LAPKEY = window.MB_LAPKEY || null, isLap = !!LAPKEY;
+  const st = BACKENDS.map(() => ({busy: false, timer: 0, fails: 0, okOnce: false, cur: new Map()}));
+  const subs = new Set(); let boostTo = 0;
+  const api = {rate: () => 5000};
+  const newMid = () => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(b => b.toString(16).padStart(2, '0')).join(''); };
+  async function call(i, fn, body, ms = 7000){
+    const c = new AbortController(), t = setTimeout(() => c.abort(), ms), b = BACKENDS[i];
+    try{
+      const r = await fetch(b.url + fn, {method: 'POST', headers: {'Content-Type': 'application/json', apikey: b.key}, body: JSON.stringify(body), signal: c.signal, cache: 'no-store'});
+      if(!r.ok){ const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+  const code = r => r.ok ? 200 : r.err === 'busy' ? 429 : 403;
+  async function post1(i, topic, message, mid, key){
+    try{ const r = await call(i, 'mb_post', {p_topic: topic, p_msg: message, p_mid: mid, p_key: key}); return {ok: !!r.ok, status: code(r), err: r.err || ''}; }
+    catch(e){ return {ok: false, status: e.status || 0, err: e.message}; }
+  }
+  // Never throws: {ok, status}. status 0 = couldn't reach it at all.
+  async function post(topic, message){
+    const mid = newMid(); let last = {ok: false, status: 0};
+    boostTo = Date.now() + 90000; setTimeout(() => kick(400), 0);
+    if(isLap){ const rs = await Promise.all(BACKENDS.map((_, i) => post1(i, topic, message, mid, LAPKEY))); return rs.find(r => r.ok) || rs[0]; }
+    for(let go = 0; go < 2; go++){   // every service, then once more (the id is the same, so it can't arrive twice)
+      for(let i = 0; i < BACKENDS.length; i++){ last = await post1(i, topic, message, mid, null); if(last.ok) return last; }
+      await new Promise(r => setTimeout(r, 1200));
+    }
+    return last;
+  }
+  function delay(i){
+    let ms = Date.now() < boostTo ? Math.min(1200, api.rate()) : api.rate();
+    if(i > 0 && !st[0].fails) ms = Math.max(ms * 3, 4000);   // the backup is looked at less often while the main one works
+    if(st[i].fails) ms = Math.max(ms, Math.min(10000, 1000 * Math.pow(2, st[i].fails)));
+    return ms;
+  }
+  function plan(i, ms){ clearTimeout(st[i].timer); st[i].timer = setTimeout(() => poll(i), ms); }
+  function kick(ms = 0){ BACKENDS.forEach((_, i) => { if(!st[i].busy) plan(i, i ? ms + 300 : ms); }); }
+  async function poll(i){
+    const s = st[i]; if(s.busy || !subs.size) return;
+    if(document.hidden && !isLap) return;   // a phone in a pocket: picks up where it left off when it wakes
+    s.busy = true;
+    const mine = [...subs], q = {};
+    for(const x of mine){ const a = x.at[i]; q[x.topic] = a == null ? {s: x.since} : {a}; }
+    try{
+      const r = await call(i, 'mb_poll', {p_subs: q, p_key: LAPKEY});
+      if(!r || !r.ok) throw new Error(r && r.err || 'bad answer');
+      s.fails = 0;
+      for(const x of mine){
+        if(x.readyState === 2) continue;
+        x.at[i] = r.cur;
+        if(x.readyState !== 1){ x.readyState = 1; try{ x.onopen && x.onopen(); }catch(e){ console.error(e); } }
+      }
+      for(const row of r.rows) for(const x of mine){
+        if(x.topic !== row.topic || x.readyState === 2 || x.seen.has(row.id)) continue;
+        x.seen.add(row.id); try{ x.onmessage && x.onmessage({data: JSON.stringify(row)}); }catch(e){ console.error(e); }
+      }
+    }catch(e){
+      s.fails++;
+      if(st.every(y => y.fails)) for(const x of mine) if(x.readyState !== 2){ x.readyState = 0; try{ x.onerror && x.onerror(); }catch(e2){} }
+    }
+    s.busy = false; if(subs.size) plan(i, delay(i));
+  }
+  // Works like an EventSource: onopen, onmessage (ev.data), onerror, readyState, close(). since = how many seconds back to start (0 = new ones only).
+  class Listener {
+    constructor(topic, since = 0){ this.topic = topic; this.since = since; this.at = BACKENDS.map(() => null); this.seen = new Set(); this.readyState = 0; this.onopen = this.onmessage = this.onerror = null; subs.add(this); setTimeout(() => kick(), 0); }
+    close(){ this.readyState = 2; subs.delete(this); }
+  }
+  document.addEventListener('visibilitychange', () => { if(!document.hidden) kick(); });
+  window.addEventListener('online', () => { st.forEach(s => { s.fails = 0; }); kick(); });
+  // Sends a message the way a player's phone does and reads it back: for ✅ Media Check.
+  async function test(){
+    return Promise.all(BACKENDS.map(async (b, i) => {
+      const topic = 'mbdc7q-test-' + newMid().slice(0, 12), mid = newMid(), t0 = Date.now();
+      const p = await post1(i, topic, 'test', mid, null);
+      if(!p.ok) return {name: b.name, ok: false, ms: 0, msg: p.status ? 'turned the message away (' + (p.err || p.status) + ')' : "can't be reached"};
+      try{ const r = await call(i, 'mb_poll', {p_subs: {[topic]: {s: 60}}, p_key: null}); return {name: b.name, ok: r.ok && r.rows.some(x => x.id === mid), ms: Date.now() - t0, msg: 'took the message but never delivered it'}; }
+      catch(e){ return {name: b.name, ok: false, ms: 0, msg: "can't be reached"}; }
+    }));
+  }
+  return Object.assign(api, {post, Listener, test, kick, count: BACKENDS.length});
+})();
+MBNet.rate = () => 4000;
 const ls = {get(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }, set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }};
 
 /* same card dealing as MusicBingo.html (keep these two functions identical there) */
@@ -237,9 +328,9 @@ function start(c){
 }
 function connect(){
   if(es) es.close();
-  es = new EventSource(`${RELAY}/${PREFIX}${code.toLowerCase()}/sse?since=12h`);
+  es = new MBNet.Listener(`${PREFIX}${code.toLowerCase()}`, 12 * 3600);
   es.onopen = () => setStat(true, 'Connected');
-  es.onerror = () => setStat(false, 'Reconnecting… (check your internet)');
+  es.onerror = () => setStat(false, 'Reconnecting…');
   es.onmessage = ev => {
     let d; try{ d = JSON.parse(ev.data); }catch(e){ return; }
     if(d.event && d.event !== 'message') return;

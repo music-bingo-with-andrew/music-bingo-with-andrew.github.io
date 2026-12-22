@@ -37,16 +37,17 @@ const PREFIX = 'mbdc7q-';
 /* ---------- MBNet: messages between the phones and the laptop (12-21-26, replaces ntfy) ----------
    Each side leaves small messages in a message box on Andrew's own Supabase account and picks up the other side's.
    Plain requests every second or so: nothing to stay "connected", so a Wi-Fi blink only delays a message.
-   BACKENDS is a list on purpose: a second service (Cloudflare) goes in as a second line. Phones then use whichever
+   Two separate companies carry the messages: Supabase, with Cloudflare as the backup. Phones use whichever
    one answers, and the laptop writes to and reads from both. Every message has its own id, so doubles are dropped.
    The same block is in MusicBingo.html, p.html, remote.html, board.html and play.html: change them all together. */
 const MBNet = (() => {
   const BACKENDS = [
     {name: 'Main', url: 'https://ojcttimxwjngbcbvqbfb.supabase.co/rest/v1/rpc/', key: 'sb_publishable_T1_kT6jkC79dnRKnvKdzyg_GBHVvO-w'},
+    {name: 'Backup', url: 'https://musicbingo-backup.uptowndj1.workers.dev/', key: 'x'},   // Cloudflare
   ];
   const LAPKEY = window.MB_LAPKEY || null, isLap = !!LAPKEY;
   const st = BACKENDS.map(() => ({busy: false, timer: 0, fails: 0, okOnce: false, cur: new Map()}));
-  const subs = new Set(); let boostTo = 0;
+  const subs = new Set(); let boostTo = 0, mainBad = 0;   // mainBad: the main one just refused or missed a message, so watch the backup closely
   const api = {rate: () => 5000};
   const newMid = () => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(b => b.toString(16).padStart(2, '0')).join(''); };
   async function call(i, fn, body, ms = 7000){
@@ -59,8 +60,8 @@ const MBNet = (() => {
   }
   const code = r => r.ok ? 200 : r.err === 'busy' ? 429 : 403;
   async function post1(i, topic, message, mid, key){
-    try{ const r = await call(i, 'mb_post', {p_topic: topic, p_msg: message, p_mid: mid, p_key: key}); return {ok: !!r.ok, status: code(r), err: r.err || ''}; }
-    catch(e){ return {ok: false, status: e.status || 0, err: e.message}; }
+    try{ const r = await call(i, 'mb_post', {p_topic: topic, p_msg: message, p_mid: mid, p_key: key}, 5000); if(!i && r.ok) mainBad = 0; return {ok: !!r.ok, status: code(r), err: r.err || ''}; }
+    catch(e){ if(!i){ mainBad = Date.now() + 180000; setTimeout(() => kick(200), 0); } return {ok: false, status: e.status || 0, err: e.message}; }
   }
   // Never throws: {ok, status}. status 0 = couldn't reach it at all.
   async function post(topic, message){
@@ -75,7 +76,7 @@ const MBNet = (() => {
   }
   function delay(i){
     let ms = Date.now() < boostTo ? Math.min(1200, api.rate()) : api.rate();
-    if(i > 0 && !st[0].fails) ms = Math.max(ms * 3, 4000);   // the backup is looked at less often while the main one works
+    if(i > 0 && !st[0].fails && Date.now() > mainBad) ms = Math.max(ms * 3, isLap ? 4000 : 8000);   // the backup is looked at less often while the main one works
     if(st[i].fails) ms = Math.max(ms, Math.min(10000, 1000 * Math.pow(2, st[i].fails)));
     return ms;
   }

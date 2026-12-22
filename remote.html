@@ -371,8 +371,8 @@ const $ = s => document.querySelector(s);
 /* ---------- MBNet: messages between the phones and the laptop (12-21-26, replaces ntfy) ----------
    Each side leaves small messages in a message box on Andrew's own Supabase account and picks up the other side's.
    Plain requests every second or so: nothing to stay "connected", so a Wi-Fi blink only delays a message.
-   Two separate companies carry the messages: Supabase, with Cloudflare as the backup. Phones use whichever
-   one answers, and the laptop writes to and reads from both. Every message has its own id, so doubles are dropped.
+   Two separate companies carry the messages: Supabase, with Cloudflare as the backup. Everyone sends to
+   both, and the laptop reads both all the time. Every message has its own id, so doubles are dropped.
    The same block is in MusicBingo.html, p.html, remote.html, board.html and play.html: change them all together. */
 const MBNet = (() => {
   const BACKENDS = [
@@ -402,16 +402,17 @@ const MBNet = (() => {
     const mid = newMid(); let last = {ok: false, status: 0};
     boostTo = Date.now() + 90000; setTimeout(() => kick(400), 0);
     if(isLap){ const rs = await Promise.all(BACKENDS.map((_, i) => post1(i, topic, message, mid, LAPKEY))); return rs.find(r => r.ok) || rs[0]; }
-    for(let go = 0; go < 2; go++){   // every service, then once more (the id is the same, so it can't arrive twice)
-      for(let i = 0; i < BACKENDS.length; i++){ last = await post1(i, topic, message, mid, null); if(last.ok) return last; }
+    for(let go = 0; go < 2; go++){   // 12-22-26: every service at the same time, and the first one that takes it is enough (the id is the same, so it can't arrive twice). Then once more.
+      last = await new Promise(done => { let left = BACKENDS.length, bad = null; BACKENDS.forEach((_, i) => post1(i, topic, message, mid, null).then(r => { left--; if(r.ok){ r.via = i; done(r); } else { bad = bad || r; if(!left) done(bad); } })); });
+      if(last.ok) return last;
       await new Promise(r => setTimeout(r, 1200));
     }
     return last;
   }
   function delay(i){
     let ms = Date.now() < boostTo ? Math.min(1200, api.rate()) : api.rate();
-    if(i > 0 && !st[0].fails && Date.now() > mainBad) ms = Math.max(ms * 3, isLap ? 4000 : 8000);   // the backup is looked at less often while the main one works
-    if(st[i].fails) ms = Math.max(ms, Math.min(10000, 1000 * Math.pow(2, st[i].fails)));
+    if(i > 0 && !isLap && !st[0].fails && Date.now() > mainBad) ms = Math.max(ms * 3, 8000);   // the backup is looked at less often while the main one works
+    if(st[i].fails) ms = Math.max(ms, Math.min(isLap || Date.now() < boostTo ? 2000 : 10000, 1000 * Math.pow(2, st[i].fails)));
     return ms;
   }
   function plan(i, ms){ clearTimeout(st[i].timer); st[i].timer = setTimeout(() => poll(i), ms); }
@@ -436,7 +437,7 @@ const MBNet = (() => {
         x.seen.add(row.id); try{ x.onmessage && x.onmessage({data: JSON.stringify(row)}); }catch(e){ console.error(e); }
       }
     }catch(e){
-      s.fails++;
+      s.fails++; if(!i && s.fails === 1) for(let j = 1; j < BACKENDS.length; j++) if(!st[j].busy) plan(j, 0);   // the main one just missed: look at the backup right now
       if(st.every(y => y.fails)) for(const x of mine) if(x.readyState !== 2){ x.readyState = 0; try{ x.onerror && x.onerror(); }catch(e2){} }
     }
     s.busy = false; if(subs.size) plan(i, delay(i));
